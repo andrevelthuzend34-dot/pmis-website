@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dokumentasi Foto Pekerjaan</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px; background: #262626; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; }
+  #fotoGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .foto-card { display: flex; min-height: 200px; background: #3d3d3d; border-radius: 10px; overflow: hidden; }
+  .foto-card .thumb { position: relative; flex: 0 0 55%; background: #2e2e2e; }
+  .foto-card .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .foto-card .kosong { display: flex; align-items: center; justify-content: center; height: 100%; padding: 10px; color: #8f8f8f; font-size: 11px; line-height: 1.4; text-align: center; }
+  .foto-card .teks { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 14px 16px; text-align: center; color: #f2f2f2; }
+  .foto-card .judul { font-size: 15px; font-weight: 700; line-height: 1.3; }
+  .foto-card .sta { margin-top: 4px; font-size: 14px; font-weight: 700; line-height: 1.3; }
+  .foto-card .ket { margin-top: 7px; font-size: 11px; line-height: 1.4; color: #d2d2d2; }
+  @media (max-width: 1100px) { #fotoGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 680px) { body { padding: 10px; } #fotoGrid { grid-template-columns: 1fr; } .foto-card { min-height: 170px; } }
+</style>
+</head>
+<body>
+<div id="fotoGrid"></div>
+
+<script>
+/* Setiap kartu: file = alamat foto, judul/sta/ket = keterangan.
+   Ubah lewat tab "Form" di PMIS Editor agar foto bisa diunggah langsung. */
+var FOTO = [
+  { file: "", judul: "Mainroad", sta: "STA 41+513 - 42+500", ket: "Pekerjaan Perkerasan Aspal AC-Base" },
+  { file: "", judul: "Overpass", sta: "STA 54+100", ket: "Pekerjaan Opritan (Temporary)" },
+  { file: "", judul: "Akses Pangkalan Balai", sta: "", ket: "Pekerjaan Beton Penghalang (Parapet)" },
+  { file: "", judul: "Mainroad", sta: "STA 46+430 - 46+650", ket: "Pekerjaan Instalasi EPS Geofoam" },
+  { file: "", judul: "Overpass", sta: "STA 62+000", ket: "Pekerjaan OPT" },
+  { file: "", judul: "Overpass", sta: "STA 95+600", ket: "Pekerjaan Opritan" },
+  { file: "", judul: "Mainroad", sta: "STA 46 - 47 (Cell 1-2)", ket: "Pek. Timbunan Capping Layer (Cell 1) dan Pek. Unloading CBM (Cell 2)" },
+  { file: "", judul: "Akses Musi Landasi", sta: "", ket: "Pek. Plaza Tol\nAkses Musi Landasai" },
+  { file: "", judul: "Mainroad", sta: "STA 96+190", ket: "Pekerjaan Rigid Pavement" },
+  { file: "", judul: "Mainroad", sta: "STA 48 - 49", ket: "Pek. Unloading CBM" },
+  { file: "", judul: "Akses Pangkalan Balai", sta: "", ket: "Pek. Plaza Tol\nAkses Pangkalan Balai" },
+  { file: "", judul: "Mainroad", sta: "STA 97+000", ket: "Pekerjaan Lining Boxsem dan Pekerjaan Barrier" }
+];
+
+(function () {
+  var grid = document.getElementById("fotoGrid");
+  function kosong(txt) {
+    var d = document.createElement("div");
+    d.className = "kosong";
+    d.textContent = txt;
+    return d;
+  }
+  FOTO.forEach(function (f) {
+    var card = document.createElement("div");
+    card.className = "foto-card";
+
+    var thumb = document.createElement("div");
+    thumb.className = "thumb";
+    if (f.file) {
+      var img = document.createElement("img");
+      img.src = f.file;
+      img.alt = [f.judul, f.sta].filter(Boolean).join(" ");
+      img.loading = "lazy";
+      img.onerror = function () {
+        thumb.innerHTML = "";
+        thumb.appendChild(kosong("Foto belum ada — unggah lewat tab Form"));
+      };
+      thumb.appendChild(img);
+    } else {
+      thumb.appendChild(kosong("Foto belum ada — unggah lewat tab Form"));
+    }
+
+    var teks = document.createElement("div");
+    teks.className = "teks";
+    if (f.judul) {
+      var h = document.createElement("div");
+      h.className = "judul";
+      h.textContent = f.judul;
+      teks.appendChild(h);
+    }
+    if (f.sta) {
+      var s = document.createElement("div");
+      s.className = "sta";
+      s.textContent = f.sta;
+      teks.appendChild(s);
+    }
+    if (f.ket) {
+      var k = document.createElement("div");
+      k.className = "ket";
+      String(f.ket).split("\n").forEach(function (line, i) {
+        if (i) k.appendChild(document.createElement("br"));
+        k.appendChild(document.createTextNode(line));
+      });
+      teks.appendChild(k);
+    }
+
+    card.appendChild(thumb);
+    card.appendChild(teks);
+    grid.appendChild(card);
+  });
+})();
+</script>
+</body>
+</html>

@@ -851,15 +851,15 @@
     });
   }
   /* Simpan foto ke repo, lalu kembalikan URL publiknya (dengan ?v= agar browser
-     tidak memakai foto lama walau nama filenya tetap). */
-  function saveSegmentPhoto(seg, base64) {
+     tidak memakai foto lama walau nama filenya tetap). Dipakai bersama oleh
+     form Segmen (foto/segmen-N.jpg) dan form Galeri (foto/galeri-N.jpg). */
+  function savePhoto(filePath, base64, label) {
     var gh = window.PMIS_GH;
     if (!gh) return Promise.reject(new Error('Helper GitHub tidak tersedia — muat ulang halaman PMIS.'));
     if (!gh.token()) return Promise.reject(new Error('Token belum ada — buka 🚀 Publish, isi token & centang "ingat di browser ini".'));
     var info = gh.repo();
     if (!info) return Promise.reject(new Error('Unggah foto hanya aktif di website PMIS (GitHub Pages).'));
-    var name = 'foto/segmen-' + seg + '.jpg';
-    var apiPath = '/repos/' + info.owner + '/' + info.repo + '/contents/' + name;
+    var apiPath = '/repos/' + info.owner + '/' + info.repo + '/contents/' + filePath;
     return gh.api(apiPath)
       .then(function (f) { return f.sha; })
       .catch(function (e) {
@@ -868,13 +868,13 @@
       })
       .then(function (sha) {
         var body = {
-          message: 'PMIS: perbarui foto segmen ' + seg + ' (' + new Date().toISOString() + ')',
+          message: 'PMIS: perbarui ' + (label || filePath) + ' (' + new Date().toISOString() + ')',
           content: base64
         };
         if (sha) body.sha = sha;             // ada → timpa file yang sama
         return gh.api(apiPath, { method: 'PUT', body: JSON.stringify(body) });
       })
-      .then(function () { return info.base + name + '?v=' + Date.now(); });
+      .then(function () { return info.base + filePath + '?v=' + Date.now(); });
   }
 
   function ghErrorText(e) {
@@ -884,18 +884,23 @@
     return (e && e.message) ? e.message : String(e);
   }
 
-  /* Tombol "Unggah foto" + pratinjau untuk satu kartu segmen. */
-  function photoUploader(seg, urlInput) {
+  /* Tombol "Unggah foto" + pratinjau. Dipakai form Segmen dan form Galeri.
+       opts.urlInput : input yang diisi URL foto setelah unggah
+       opts.pathFn   : function -> path file di repo, mis. foto/segmen-1.jpg
+       opts.label    : nama file pada pesan commit
+       opts.alt      : teks alternatif pratinjau */
+  function photoUploader(opts) {
+    var urlInput = opts.urlInput;
     var wrap = el('div');
     wrap.style.cssText = 'margin:2px 0 8px';
 
     var preview = el('div');
     preview.style.cssText = 'display:none;margin:2px 0 8px';
     var pImg = el('img');
-    pImg.alt = 'Pratinjau foto segmen ' + seg;
+    pImg.alt = opts.alt || 'Pratinjau foto';
     pImg.style.cssText = 'display:block;width:200px;height:112px;object-fit:cover;border-radius:8px;border:1px solid #164a73;background:#071e30';
     var pCap = el('div', 'fhint', '');
-    pCap.style.margin = '4px 0 0';
+    pCap.style.cssText = 'margin:4px 0 0;max-width:280px';
     preview.appendChild(pImg);
     preview.appendChild(pCap);
 
@@ -914,6 +919,7 @@
       var f = file.files && file.files[0];
       if (!f) return;
       var jpeg = null;
+      var target = opts.pathFn ? opts.pathFn() : '';
       btn.disabled = true;
       status.className = 'fhint';
       status.textContent = '⏳ Memproses ' + f.name + '…';
@@ -923,14 +929,15 @@
           status.textContent = '⏳ Mengunggah ' + Math.round(blob.size / 1024) + ' KB…';
           return blobToB64(blob);
         })
-        .then(function (b64) { return saveSegmentPhoto(seg, b64); })
+        .then(function (b64) { return savePhoto(target, b64, opts.label || target); })
         .then(function (url) {
           urlInput.value = url;
           /* pratinjau dari file lokal: tidak menunggu build GitHub Pages */
           if (objUrl) URL.revokeObjectURL(objUrl);
           objUrl = URL.createObjectURL(jpeg);
           pImg.src = objUrl;
-          pCap.textContent = 'Pratinjau foto baru (lokal). Di situs tampil setelah 🚀 Publish & build GitHub Pages (±1 menit).';
+          pCap.textContent = 'Pratinjau foto baru (lokal). Foto sudah tersimpan di ' + target +
+            '; tampil di situs setelah disimpan & 🚀 Publish (±1 menit).';
           preview.style.display = 'block';
           status.className = 'chip warn';
           status.textContent = '● Terunggah — belum disimpan';
@@ -952,6 +959,140 @@
     wrap.appendChild(preview);
     wrap.appendChild(row);
     return wrap;
+  }
+
+  /* ============ 6b. GALERI DOKUMENTASI FOTO ============
+     Halaman berisi grid kartu: foto di kiri, judul + STA + keterangan di kanan.
+     Datanya satu array JS (var FOTO = [...]) supaya mudah dibaca form ini. */
+
+  /* Kebalikan dari escStr: ubah escape JS di dalam string menjadi teks asli. */
+  function unescStr(s) {
+    return s.replace(/\\(u[0-9a-fA-F]{4}|n|r|"|\\)/g, function (_, t) {
+      if (t.charAt(0) === 'u') return String.fromCharCode(parseInt(t.slice(1), 16));
+      if (t === 'n') return '\n';
+      if (t === 'r') return '\r';
+      if (t === '"') return '"';
+      return '\\';
+    });
+  }
+  function escStr(s) {
+    return String(s == null ? '' : s)
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/\r?\n/g, '\\n');
+  }
+  function parseGallery(content) {
+    var a = extractArray(content, 'var FOTO =');
+    var cards = [];
+    splitItems(a.inner).forEach(function (it) {
+      var o = { file: '', judul: '', sta: '', ket: '' };
+      var re = /(file|judul|sta|ket)\s*:\s*"((?:[^"\\]|\\.)*)"/g, m;
+      while ((m = re.exec(it))) o[m[1]] = unescStr(m[2]);
+      cards.push(o);
+    });
+    if (!cards.length) throw new Error('Data kartu foto tidak ditemukan');
+    return { cards: cards };
+  }
+  /* Path unggahan mengikuti URL foto kartu bila sudah menunjuk ke foto/<nama>.jpg,
+     supaya unggahan ulang menimpa file yang sama; selain itu pakai foto/galeri-N.jpg. */
+  function galleryPath(url, idx) {
+    var m = String(url || '').match(/foto\/([A-Za-z0-9._-]+\.jpg)(?:\?.*)?$/);
+    return m ? 'foto/' + m[1] : 'foto/galeri-' + idx + '.jpg';
+  }
+  function renderGallery(host, model) {
+    var sec = el('div', 'fsection');
+    sec.appendChild(el('h4', null, 'Kartu foto'));
+    sec.appendChild(el('div', 'fhint',
+      'Unggah foto (JPEG otomatis dikecilkan ke 1600 px, metadata/EXIF dibuang), lalu isi judul, STA, dan keterangan. ' +
+      'Foto disimpan di foto/galeri-N.jpg sehingga unggahan berikutnya menimpa file yang sama.'));
+    var list = el('div');
+    sec.appendChild(list);
+
+    function fieldRow(label, col, value, type) {
+      var wrap = el('div', 'flrow');
+      var lab = el('span', null, label);
+      var input = inp(type || 'text', value);
+      input.setAttribute('data-col', col);
+      input.style.flex = '1';
+      wrap.appendChild(lab);
+      wrap.appendChild(input);
+      return { wrap: wrap, input: input };
+    }
+    function renumber() {
+      Array.prototype.forEach.call(list.querySelectorAll('.fgcard'), function (c, i) {
+        var b = c.querySelector('.fgno');
+        if (b) b.textContent = 'Kartu ' + (i + 1);
+      });
+    }
+    function addCard(c) {
+      var card = el('div', 'fgcard');
+      card.style.cssText = 'border:1px solid #164a73;border-radius:10px;padding:10px 12px;margin:10px 0;background:#0b2a44';
+
+      var head = el('div');
+      head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px';
+      var no = el('b', 'fgno', 'Kartu');
+      var bx = el('button', 'btn small', '✕ Hapus');
+      bx.type = 'button';
+      bx.title = 'Hapus kartu ini';
+      bx.onclick = function () { card.remove(); renumber(); };
+      head.appendChild(no);
+      head.appendChild(bx);
+      card.appendChild(head);
+
+      var rFile = fieldRow('URL foto:', 'file', c.file || '', 'text');
+      var rJudul = fieldRow('Judul:', 'judul', c.judul || '', 'text');
+      var rSta = fieldRow('STA / lokasi:', 'sta', c.sta || '', 'text');
+
+      card.appendChild(rFile.wrap);
+      card.appendChild(photoUploader({
+        urlInput: rFile.input,
+        label: 'foto galeri',
+        alt: 'Pratinjau ' + (c.judul || 'foto galeri'),
+        pathFn: function () {
+          var all = Array.prototype.slice.call(list.querySelectorAll('.fgcard'));
+          return galleryPath(rFile.input.value, all.indexOf(card) + 1);
+        }
+      }));
+      card.appendChild(rJudul.wrap);
+      card.appendChild(rSta.wrap);
+      card.appendChild(el('div', 'fhint', 'Keterangan — satu baris = satu baris teks:'));
+      var tKet = ta(String(c.ket || '').split('\n'), 60);
+      tKet.setAttribute('data-col', 'ket');
+      card.appendChild(tKet);
+
+      list.appendChild(card);
+      renumber();
+    }
+
+    model.cards.forEach(addCard);
+
+    var bAdd = el('button', 'btn', '+ Tambah kartu foto');
+    bAdd.type = 'button';
+    bAdd.onclick = function () { addCard({ file: '', judul: 'Judul', sta: '', ket: '' }); };
+    sec.appendChild(bAdd);
+    host.appendChild(sec);
+
+    return function read() {
+      var cards = Array.prototype.map.call(list.querySelectorAll('.fgcard'), function (card) {
+        function val(col) {
+          var x = card.querySelector('[data-col="' + col + '"]');
+          return x ? x.value : '';
+        }
+        return { file: val('file'), judul: val('judul'), sta: val('sta'), ket: val('ket') };
+      });
+      return { cards: cards };
+    };
+  }
+  function serializeGallery(content, model) {
+    var items = model.cards.map(function (c) {
+      return '  {\n' +
+        '    file: "' + escStr(c.file) + '",\n' +
+        '    judul: "' + escStr(c.judul) + '",\n' +
+        '    sta: "' + escStr(c.sta) + '",\n' +
+        '    ket: "' + escStr(c.ket) + '"\n' +
+        '  }';
+    });
+    return replaceArray(content, 'var FOTO =', items.join(',\n'));
   }
 
   /* ============ 6. DASHBOARD SEGMEN (viewer 24/25) ============ */
@@ -994,7 +1135,12 @@
       var rAlt = labeledRow('Alt foto:', c.alt, 'text');
       var rTitle = labeledRow('Judul (boleh pakai <br>):', c.title, 'text');
       sec.appendChild(rImg.wrap);
-      sec.appendChild(photoUploader(c.seg, rImg.input));
+      sec.appendChild(photoUploader({
+        urlInput: rImg.input,
+        pathFn: function () { return 'foto/segmen-' + c.seg + '.jpg'; },
+        label: 'foto segmen ' + c.seg,
+        alt: 'Pratinjau foto segmen ' + c.seg
+      }));
       sec.appendChild(rAlt.wrap); sec.appendChild(rTitle.wrap);
       var secReads = [];
       SEG_SECTIONS.forEach(function (label) {
@@ -1479,6 +1625,10 @@
     'online_viewer_net (24).htm': {
       label: 'Segmen Monitoring',
       parse: parseSegments, render: renderSegments, serialize: serializeSegments
+    },
+    'Dokumentasi_Foto_Pekerjaan.htm': {
+      label: 'Dokumentasi Foto Pekerjaan',
+      parse: parseGallery, render: renderGallery, serialize: serializeGallery
     }
   };
 })();
