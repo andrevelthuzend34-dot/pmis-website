@@ -723,7 +723,8 @@ pre.code { background:#071e30; border:1px solid #14405e; border-radius:8px; padd
     var parts = location.pathname.split('/').filter(Boolean);
     var owner = host.split('.')[0];
     var repo = parts.length ? parts[0] : owner;           // project page / user page
-    return { owner: owner, repo: repo };
+    var base = location.origin + '/' + (parts.length ? parts[0] + '/' : '');
+    return { owner: owner, repo: repo, base: base };
   }
   function ghToken() { try { return localStorage.getItem(GH_TOKEN_KEY) || ''; } catch (e) { return ''; } }
   function b64Utf8(s) {
@@ -750,6 +751,14 @@ pre.code { background:#071e30; border:1px solid #14405e; border-radius:8px; padd
       });
     });
   }
+
+  /* Helper GitHub bersama — dipakai juga oleh forms.js untuk unggah foto,
+     supaya logika token/API tidak diduplikasi di dua file. */
+  window.PMIS_GH = {
+    repo: ghRepoInfo,       // -> { owner, repo, base } atau null (bukan GitHub Pages)
+    token: ghToken,         // token tersimpan dari dialog Publish
+    api: ghApi              // fetch api.github.com + header Authorization
+  };
 
   /* Susun ulang data.js persis seperti format build-data.js:
      konten asli + seluruh editan lokal (localStorage) digabung. */

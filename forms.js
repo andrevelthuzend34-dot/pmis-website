@@ -798,6 +798,133 @@
     });
   }
 
+  /* ============ UNGGAH FOTO (dipakai form Segmen) ============
+     Helper GitHub (repo, token, api, base64) dipakai bersama dari index.html
+     lewat window.PMIS_GH, jadi logika API tidak diduplikasi di sini. */
+
+  /* Kecilkan foto di browser lalu jadikan JPEG agar upload cepat. */
+  function fileToJpeg(file, maxSide, quality) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var w = img.naturalWidth || img.width;
+          var h = img.naturalHeight || img.height;
+          var scale = Math.min(1, maxSide / Math.max(w, h));
+          var cw = Math.max(1, Math.round(w * scale));
+          var ch = Math.max(1, Math.round(h * scale));
+          var cv = document.createElement('canvas');
+          cv.width = cw; cv.height = ch;
+          var ctx = cv.getContext('2d');
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, cw, ch);
+          ctx.drawImage(img, 0, 0, cw, ch);
+          cv.toBlob(function (b) {
+            URL.revokeObjectURL(url);
+            if (b) resolve(b); else reject(new Error('Gagal memproses gambar'));
+          }, 'image/jpeg', quality || 0.85);
+        } catch (e) {
+          URL.revokeObjectURL(url);
+          reject(e);
+        }
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error('File bukan gambar yang didukung browser'));
+      };
+      img.src = url;
+    });
+  }
+  function blobToB64(blob) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () {
+        var s = String(fr.result || '');
+        resolve(s.slice(s.indexOf(',') + 1));
+      };
+      fr.onerror = function () { reject(fr.error || new Error('Gagal membaca file')); };
+      fr.readAsDataURL(blob);
+    });
+  }
+  /* Simpan foto pada path tetap per segmen (foto/segmen-N.jpg). Unggahan
+     berikutnya menimpa file yang sama (memakai sha dari GitHub), jadi folder
+     foto/ tidak bertambah setiap kali foto diperbarui. */
+  function saveSegmentPhoto(seg, base64) {
+    var gh = window.PMIS_GH;
+    if (!gh) return Promise.reject(new Error('Helper GitHub tidak tersedia — muat ulang halaman PMIS.'));
+    var info = gh.repo();
+    if (!info) return Promise.reject(new Error('Unggah foto hanya aktif di website PMIS (GitHub Pages).'));
+    var apiPath = '/repos/' + info.owner + '/' + info.repo + '/contents/foto/segmen-' + seg + '.jpg';
+    return gh.api(apiPath)
+      .then(function (f) { return f.sha; })
+      .catch(function (e) {
+        if (e.status === 404) return null;   // belum ada — buat file baru
+        throw e;
+      })
+      .then(function (sha) {
+        var body = {
+          message: 'PMIS: perbarui foto segmen ' + seg + ' (' + new Date().toISOString() + ')',
+          content: base64
+        };
+        if (sha) body.sha = sha;
+        return gh.api(apiPath, { method: 'PUT', body: JSON.stringify(body) });
+      });
+  }
+
+  /* Tombol "Unggah foto" untuk satu kartu segmen. */
+  function photoUploader(seg, urlInput) {
+    var wrap = el('div');
+    wrap.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 6px';
+    var btn = el('button', 'btn small', '📷 Unggah foto…');
+    btn.type = 'button';
+    var file = inp('file', '', { accept: 'image/*' });
+    file.style.display = 'none';
+    var status = el('span', 'fhint', '');
+    status.style.margin = '0';
+
+    btn.onclick = function () { file.click(); };
+    file.onchange = function () {
+      var f = file.files && file.files[0];
+      if (!f) return;
+      var gh = window.PMIS_GH;
+      var info = gh && gh.repo();
+      if (!info) {
+        status.textContent = '⚠ Unggah foto hanya aktif di website PMIS (GitHub Pages).';
+        return;
+      }
+      if (!gh.token()) {
+        status.textContent = '⚠ Token belum ada — buka 🚀 Publish, isi token & centang "ingat di browser ini".';
+        return;
+      }
+      btn.disabled = true;
+      status.textContent = '⏳ Memproses ' + f.name + '…';
+      fileToJpeg(f, 1600, 0.85)
+        .then(function (blob) {
+          status.textContent = '⏳ Mengunggah ' + Math.round(blob.size / 1024) + ' KB…';
+          return blobToB64(blob);
+        })
+        .then(function (b64) { return saveSegmentPhoto(seg, b64); })
+        .then(function () {
+          /* nama file tetap per segmen, jadi beri versi agar browser tidak memakai foto lama */
+          urlInput.value = info.base + 'foto/segmen-' + seg + '.jpg?v=' + Date.now();
+          status.textContent = '✓ Foto terunggah. Klik 💾 Simpan lalu 🚀 Publish.';
+        })
+        .catch(function (e) {
+          status.textContent = '✗ Gagal: ' + (e && e.message ? e.message : e);
+        })
+        .then(function () {
+          btn.disabled = false;
+          file.value = '';
+        });
+    };
+
+    wrap.appendChild(btn);
+    wrap.appendChild(file);
+    wrap.appendChild(status);
+    return wrap;
+  }
+
   /* ============ 6. DASHBOARD SEGMEN (viewer 24/25) ============ */
   var SEG_SECTIONS = ['Pekerjaan', 'Issue / Kendala', 'Tindak Lanjut'];
   function parseSegments(content) {
@@ -837,7 +964,9 @@
       var rImg = labeledRow('URL foto:', c.img, 'text');
       var rAlt = labeledRow('Alt foto:', c.alt, 'text');
       var rTitle = labeledRow('Judul (boleh pakai <br>):', c.title, 'text');
-      sec.appendChild(rImg.wrap); sec.appendChild(rAlt.wrap); sec.appendChild(rTitle.wrap);
+      sec.appendChild(rImg.wrap);
+      sec.appendChild(photoUploader(c.seg, rImg.input));
+      sec.appendChild(rAlt.wrap); sec.appendChild(rTitle.wrap);
       var secReads = [];
       SEG_SECTIONS.forEach(function (label) {
         sec.appendChild(el('div', 'fhint', label + ' — satu poin per baris:'));
