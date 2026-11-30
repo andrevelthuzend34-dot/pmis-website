@@ -932,6 +932,7 @@
         .then(function (b64) { return savePhoto(target, b64, opts.label || target); })
         .then(function (url) {
           urlInput.value = url;
+          if (opts.onDone) opts.onDone(url, jpeg);
           /* pratinjau dari file lokal: tidak menunggu build GitHub Pages */
           if (objUrl) URL.revokeObjectURL(objUrl);
           objUrl = URL.createObjectURL(jpeg);
@@ -1003,11 +1004,44 @@
     var sec = el('div', 'fsection');
     sec.appendChild(el('h4', null, 'Kartu foto'));
     sec.appendChild(el('div', 'fhint',
-      'Unggah foto (JPEG otomatis dikecilkan ke 1600 px, metadata/EXIF dibuang), lalu isi judul, STA, dan keterangan. ' +
-      'Foto disimpan di foto/galeri-N.jpg sehingga unggahan berikutnya menimpa file yang sama.'));
+      'Unggah satu per satu lewat tombol di tiap kartu, atau pakai “Unggah beberapa foto…” untuk mengisi beberapa kartu berurutan sekaligus. ' +
+      'Foto otomatis dikecilkan ke 1600 px dan metadata/EXIF dibuang; unggahan berikutnya menimpa foto/galeri-N.jpg yang sama.'));
+
+    /* ---------- unggah beberapa foto sekaligus ---------- */
+    var bulk = el('div');
+    bulk.style.cssText = 'border:1px dashed #1b5a86;border-radius:10px;padding:10px 12px;margin:10px 0;background:#082a44';
+    var bulkRow = el('div');
+    bulkRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap';
+    var bulkBtn = el('button', 'btn primary', '📷 Unggah beberapa foto…');
+    bulkBtn.type = 'button';
+    var bulkFile = inp('file', '', { accept: 'image/*', multiple: 'multiple' });
+    bulkFile.style.display = 'none';
+    var startLab = el('span', 'fhint', 'Mulai dari kartu:');
+    startLab.style.margin = '0';
+    var startIdx = inp('number', '1', { min: '1', step: '1' });
+    startIdx.style.cssText = 'width:70px;padding:5px 7px;border-radius:6px;border:1px solid #164a73;background:#0b2a44;color:#e5f2fa;font-size:12.5px';
+    var bulkLog = el('div');
+    bulkLog.style.cssText = 'margin-top:8px;font-size:12px;line-height:1.55;font-family:Consolas, Menlo, monospace;color:#bfe0f2;max-height:190px;overflow-y:auto';
+    bulkRow.appendChild(bulkBtn);
+    bulkRow.appendChild(bulkFile);
+    bulkRow.appendChild(startLab);
+    bulkRow.appendChild(startIdx);
+    bulk.appendChild(bulkRow);
+    bulk.appendChild(el('div', 'fhint',
+      'Pilih beberapa file sekaligus (Ctrl/Shift-klik di dialog). Urutan foto mengikuti urutan file yang dipilih. ' +
+      'Setelah selesai: 💾 Terapkan & Simpan, lalu 🚀 Publish.'));
+    bulk.appendChild(bulkLog);
+    sec.appendChild(bulk);
+
     var list = el('div');
     sec.appendChild(list);
 
+    function bulkLine(txt, color) {
+      var d = el('div', null, txt);
+      if (color) d.style.color = color;
+      bulkLog.appendChild(d);
+      bulkLog.scrollTop = bulkLog.scrollHeight;
+    }
     function fieldRow(label, col, value, type) {
       var wrap = el('div', 'flrow');
       var lab = el('span', null, label);
@@ -1031,11 +1065,14 @@
       var head = el('div');
       head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px';
       var no = el('b', 'fgno', 'Kartu');
+      var st = el('span', 'fhint fgstatus', '');
+      st.style.margin = '0';
       var bx = el('button', 'btn small', '✕ Hapus');
       bx.type = 'button';
       bx.title = 'Hapus kartu ini';
       bx.onclick = function () { card.remove(); renumber(); };
       head.appendChild(no);
+      head.appendChild(st);
       head.appendChild(bx);
       card.appendChild(head);
 
@@ -1044,15 +1081,26 @@
       var rSta = fieldRow('STA / lokasi:', 'sta', c.sta || '', 'text');
 
       card.appendChild(rFile.wrap);
+
+      var thumb = el('img');
+      thumb.alt = '';
+      thumb.style.cssText = 'display:none;width:140px;height:79px;object-fit:cover;border-radius:6px;border:1px solid #164a73;margin:0 0 8px';
+      card._thumb = thumb;
+
       card.appendChild(photoUploader({
         urlInput: rFile.input,
         label: 'foto galeri',
         alt: 'Pratinjau ' + (c.judul || 'foto galeri'),
+        onDone: function (url, blob) {
+          thumb.src = URL.createObjectURL(blob);
+          thumb.style.display = 'block';
+        },
         pathFn: function () {
           var all = Array.prototype.slice.call(list.querySelectorAll('.fgcard'));
           return galleryPath(rFile.input.value, all.indexOf(card) + 1);
         }
       }));
+      card.appendChild(thumb);
       card.appendChild(rJudul.wrap);
       card.appendChild(rSta.wrap);
       card.appendChild(el('div', 'fhint', 'Keterangan — satu baris = satu baris teks:'));
@@ -1071,6 +1119,88 @@
     bAdd.onclick = function () { addCard({ file: '', judul: 'Judul', sta: '', ket: '' }); };
     sec.appendChild(bAdd);
     host.appendChild(sec);
+
+    /* --- alur unggah massal: satu foto per kartu, berurutan --- */
+    bulkBtn.onclick = function () { bulkFile.click(); };
+    bulkFile.onchange = function () {
+      var files = Array.prototype.slice.call(bulkFile.files || []);
+      if (!files.length) return;
+      bulkLog.innerHTML = '';
+      if (!(window.PMIS_GH && window.PMIS_GH.token())) {
+        bulkLine('✗ Token belum ada — buka 🚀 Publish, isi token & centang "ingat di browser ini".', '#ff9b9b');
+        bulkFile.value = '';
+        return;
+      }
+      var cards = Array.prototype.slice.call(list.querySelectorAll('.fgcard'));
+      var start = Math.max(1, parseInt(startIdx.value, 10) || 1);
+      if (start > cards.length) {
+        bulkLine('✗ Tidak ada kartu nomor ' + start + ' — kartu hanya 1–' + cards.length + '.', '#ff9b9b');
+        bulkFile.value = '';
+        return;
+      }
+      var room = cards.length - (start - 1);
+      var queue = files.slice(0, room);
+      var extra = files.length - queue.length;
+
+      cards.forEach(function (c) {
+        var s = c.querySelector('.fgstatus');
+        if (s) { s.textContent = ''; s.className = 'fhint fgstatus'; }
+      });
+      bulkBtn.disabled = true;
+      startIdx.disabled = true;
+      bulkLine('Mengunggah ' + queue.length + ' foto ke kartu ' + start + '–' + (start + queue.length - 1) + '…');
+      if (extra > 0) bulkLine('ℹ ' + extra + ' foto terakhir tidak dipakai (kartu tidak cukup).', '#ffd28a');
+
+      var done = 0, k = 0;
+
+      function finish() {
+        bulkLine('Selesai: ' + done + ' dari ' + queue.length + ' foto terunggah. Klik 💾 Terapkan & Simpan, lalu 🚀 Publish.',
+          done === queue.length ? '#7be3a2' : '#ffd28a');
+        bulkBtn.disabled = false;
+        startIdx.disabled = false;
+        bulkFile.value = '';
+      }
+
+      function next() {
+        if (k >= queue.length) { finish(); return; }
+        var idx = start + k;
+        var card = cards[idx - 1];
+        var input = card.querySelector('[data-col="file"]');
+        var st = card.querySelector('.fgstatus');
+        var target = galleryPath(input.value, idx);
+        var size = 0;
+
+        st.className = 'chip warn fgstatus';
+        st.textContent = '⏳ kartu ' + idx + '…';
+
+        fileToJpeg(queue[k], 1600, 0.85)
+          .then(function (blob) {
+            size = blob.size;
+            return blobToB64(blob).then(function (b64) { return savePhoto(target, b64, 'foto galeri ' + idx); });
+          })
+          .then(function (url) {
+            input.value = url;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            if (card._thumb) { card._thumb.src = url; card._thumb.style.display = 'block'; }
+            st.className = 'chip warn fgstatus';
+            st.textContent = '● Terunggah — belum disimpan';
+            bulkLine('✓ Kartu ' + idx + ' · ' + target + ' · ' + Math.round(size / 1024) + ' KB', '#7be3a2');
+            done++;
+            k++;
+            next();
+          })
+          .catch(function (e) {
+            st.className = 'fhint fgstatus';
+            st.textContent = '✗ Gagal';
+            bulkLine('✗ Kartu ' + idx + ' · ' + ghErrorText(e), '#ff9b9b');
+            bulkLine('Dihentikan. Perbaiki penyebabnya, lalu ulangi dari kartu ' + idx + '.', '#ff9b9b');
+            bulkBtn.disabled = false;
+            startIdx.disabled = false;
+            bulkFile.value = '';
+          });
+      }
+      next();
+    };
 
     return function read() {
       var cards = Array.prototype.map.call(list.querySelectorAll('.fgcard'), function (card) {
