@@ -803,7 +803,9 @@
      tidak diduplikasi. Foto disimpan pada path tetap foto/segmen-N.jpg supaya
      unggahan berikutnya menimpa file lama dan folder foto/ tidak membengkak. */
 
-  /* Kecilkan foto di browser lalu jadikan JPEG agar upload cepat. */
+  /* Kecilkan foto di browser lalu jadikan JPEG agar upload cepat. Menggambar
+     ulang ke canvas + toBlob('image/jpeg') membuang seluruh metadata asli
+     (EXIF, tanggal, lokasi GPS), jadi hanya piksel foto yang terkirim. */
   function fileToJpeg(file, maxSide, quality) {
     return new Promise(function (resolve, reject) {
       var url = URL.createObjectURL(file);
@@ -882,34 +884,60 @@
     return (e && e.message) ? e.message : String(e);
   }
 
-  /* Tombol "Unggah foto" untuk satu kartu segmen. */
+  /* Tombol "Unggah foto" + pratinjau untuk satu kartu segmen. */
   function photoUploader(seg, urlInput) {
     var wrap = el('div');
-    wrap.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 6px';
+    wrap.style.cssText = 'margin:2px 0 8px';
+
+    var preview = el('div');
+    preview.style.cssText = 'display:none;margin:2px 0 8px';
+    var pImg = el('img');
+    pImg.alt = 'Pratinjau foto segmen ' + seg;
+    pImg.style.cssText = 'display:block;width:200px;height:112px;object-fit:cover;border-radius:8px;border:1px solid #164a73;background:#071e30';
+    var pCap = el('div', 'fhint', '');
+    pCap.style.margin = '4px 0 0';
+    preview.appendChild(pImg);
+    preview.appendChild(pCap);
+
+    var row = el('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap';
     var btn = el('button', 'btn small', '📷 Unggah foto…');
     btn.type = 'button';
     var file = inp('file', '', { accept: 'image/*' });
     file.style.display = 'none';
     var status = el('span', 'fhint', '');
     status.style.margin = '0';
+    var objUrl = null;   // URL pratinjau aktif, dipakai ulang/di-revoke saat foto diganti
 
     btn.onclick = function () { file.click(); };
     file.onchange = function () {
       var f = file.files && file.files[0];
       if (!f) return;
+      var jpeg = null;
       btn.disabled = true;
+      status.className = 'fhint';
       status.textContent = '⏳ Memproses ' + f.name + '…';
       fileToJpeg(f, 1600, 0.85)
         .then(function (blob) {
+          jpeg = blob;
           status.textContent = '⏳ Mengunggah ' + Math.round(blob.size / 1024) + ' KB…';
           return blobToB64(blob);
         })
         .then(function (b64) { return saveSegmentPhoto(seg, b64); })
         .then(function (url) {
           urlInput.value = url;
-          status.textContent = '✓ Foto terunggah. Klik 💾 Terapkan & Simpan lalu 🚀 Publish.';
+          /* pratinjau dari file lokal: tidak menunggu build GitHub Pages */
+          if (objUrl) URL.revokeObjectURL(objUrl);
+          objUrl = URL.createObjectURL(jpeg);
+          pImg.src = objUrl;
+          pCap.textContent = 'Pratinjau foto baru (lokal). Di situs tampil setelah 🚀 Publish & build GitHub Pages (±1 menit).';
+          preview.style.display = 'block';
+          status.className = 'chip warn';
+          status.textContent = '● Terunggah — belum disimpan';
+          urlInput.dispatchEvent(new Event('input', { bubbles: true }));
         })
         .catch(function (e) {
+          status.className = 'fhint';
           status.textContent = '✗ Gagal: ' + ghErrorText(e);
         })
         .then(function () {
@@ -918,9 +946,11 @@
         });
     };
 
-    wrap.appendChild(btn);
-    wrap.appendChild(file);
-    wrap.appendChild(status);
+    row.appendChild(btn);
+    row.appendChild(file);
+    row.appendChild(status);
+    wrap.appendChild(preview);
+    wrap.appendChild(row);
     return wrap;
   }
 

@@ -459,6 +459,7 @@ pre.code { background:#071e30; border:1px solid #14405e; border-radius:8px; padd
 
   var cur = 0, tab = 'preview', dirty = false, cm = null;
   var formHost = $('formHost'), formRead = null;
+  var formNote = null, formDirty = false;
 
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -497,7 +498,7 @@ pre.code { background:#071e30; border:1px solid #14405e; border-radius:8px; padd
       d.innerHTML =
         '<div class="fname">' + esc(f.name) + '</div>' +
         '<div class="ftitle">' + esc(f.title) +
-        (isModified(i) ? ' <span class="mod">● diedit</span>' : '') + '</div>';
+        (isModified(i) ? ' <span class="mod">● belum dipublish</span>' : '') + '</div>';
       d.onclick = function () { selectFile(i); };
       fileList.appendChild(d);
     });
@@ -533,12 +534,17 @@ pre.code { background:#071e30; border:1px solid #14405e; border-radius:8px; padd
   }
   function editorValue() { return cm ? cm.getValue() : $('plainEditor').value; }
 
+  /* satu sumber status: belum disimpan → belum dipublish → sinkron */
+  function refreshStatusChip() {
+    var unsaved = dirty || formDirty, mod = isModified(cur);
+    statusChip.textContent = unsaved ? '● Belum disimpan'
+      : (mod ? '● Belum dipublish' : '✓ Tersinkron dengan server');
+    statusChip.className = 'chip ' + ((unsaved || mod) ? 'warn' : 'ok');
+  }
   function markDirty(v) {
     dirty = v;
     btnSave.disabled = !v;
-    statusChip.textContent = v ? 'Ada perubahan'
-      : (isModified(cur) ? 'Tersimpan (versi edit)' : 'Original');
-    statusChip.className = 'chip ' + (v ? 'warn' : 'ok');
+    refreshStatusChip();
   }
 
   /* ---------- preview ---------- */
@@ -585,6 +591,7 @@ pre.code { background:#071e30; border:1px solid #14405e; border-radius:8px; padd
       markDirty(false);
       renderPreview();
       renderList();
+      if (tab === 'form') buildForm();
     }
   }
   function doRevert() {
@@ -596,6 +603,7 @@ pre.code { background:#071e30; border:1px solid #14405e; border-radius:8px; padd
     markDirty(false);
     renderPreview();
     renderList();
+    if (tab === 'form') buildForm();
   }
 
   /* ---------- unduh ---------- */
@@ -644,6 +652,8 @@ pre.code { background:#071e30; border:1px solid #14405e; border-radius:8px; padd
   function buildForm() {
     formHost.innerHTML = '';
     formRead = null;
+    formNote = null;
+    formDirty = false;
     var def = (window.PMIS_FORMS || {})[FILES[cur].name];
     if (!def) {
       var d = document.createElement('div');
@@ -678,11 +688,26 @@ pre.code { background:#071e30; border:1px solid #14405e; border-radius:8px; padd
     bPrev.onclick = function () { applyForm(true); };
     var note = document.createElement('span');
     note.className = 'chip';
-    note.textContent = 'Form → kode HTML otomatis';
+    formNote = note;
     bar.appendChild(bApply); bar.appendChild(bPrev); bar.appendChild(note);
     formHost.appendChild(bar);
+    refreshFormNote();
+
+    /* perubahan pada form belum masuk ke HTML sampai "Terapkan & Simpan" */
+    formHost.oninput = formHost.onchange = function () { formDirty = true; refreshFormNote(); };
 
     formRead = def.render(formHost, model);
+  }
+
+  function refreshFormNote() {
+    if (!formNote) return;
+    var t, cls;
+    if (dirty || formDirty) { t = '● Belum disimpan'; cls = 'warn'; }
+    else if (isModified(cur)) { t = '● Belum dipublish'; cls = 'warn'; }
+    else { t = '✓ Sudah dipublish'; cls = 'ok'; }
+    formNote.textContent = t;
+    formNote.className = 'chip ' + cls;
+    refreshStatusChip();
   }
 
   function applyForm(goPreview) {
@@ -699,7 +724,11 @@ pre.code { background:#071e30; border:1px solid #14405e; border-radius:8px; padd
       formHost.prepend(err);
       return;
     }
-    if (norm(content) === norm(getContent(cur))) return;   // tidak ada perubahan
+    if (norm(content) === norm(getContent(cur))) {
+      formDirty = false;                 // tidak ada perubahan nyata
+      refreshFormNote();
+      return;
+    }
     initEditor(content);
     var o = loadOverrides();
     o[FILES[cur].name] = { content: content, t: Date.now() };
@@ -890,6 +919,7 @@ pre.code { background:#071e30; border:1px solid #14405e; border-radius:8px; padd
         initEditor(getContent(cur));
         renderPreview();
         renderList();
+        if (tab === 'form') buildForm();   // segarkan penanda "belum dipublish"
         statusChip.textContent = '✓ Tersinkron dengan server';
         st.innerHTML = '<span class="pubok">✓ Terpublish ke GitHub!</span>';
         pubLogMsg('✓ Commit berhasil' + (res && res.commit && res.commit.sha ? ' (' + res.commit.sha.slice(0, 7) + ')' : '') + '.');
