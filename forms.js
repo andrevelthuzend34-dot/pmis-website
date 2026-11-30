@@ -799,8 +799,9 @@
   }
 
   /* ============ UNGGAH FOTO (dipakai form Segmen) ============
-     Helper GitHub (repo, token, api, base64) dipakai bersama dari index.html
-     lewat window.PMIS_GH, jadi logika API tidak diduplikasi di sini. */
+     Memakai helper GitHub dari index.html (window.PMIS_GH), jadi token & API
+     tidak diduplikasi. Foto disimpan pada path tetap foto/segmen-N.jpg supaya
+     unggahan berikutnya menimpa file lama dan folder foto/ tidak membengkak. */
 
   /* Kecilkan foto di browser lalu jadikan JPEG agar upload cepat. */
   function fileToJpeg(file, maxSide, quality) {
@@ -847,15 +848,16 @@
       fr.readAsDataURL(blob);
     });
   }
-  /* Simpan foto pada path tetap per segmen (foto/segmen-N.jpg). Unggahan
-     berikutnya menimpa file yang sama (memakai sha dari GitHub), jadi folder
-     foto/ tidak bertambah setiap kali foto diperbarui. */
+  /* Simpan foto ke repo, lalu kembalikan URL publiknya (dengan ?v= agar browser
+     tidak memakai foto lama walau nama filenya tetap). */
   function saveSegmentPhoto(seg, base64) {
     var gh = window.PMIS_GH;
     if (!gh) return Promise.reject(new Error('Helper GitHub tidak tersedia — muat ulang halaman PMIS.'));
+    if (!gh.token()) return Promise.reject(new Error('Token belum ada — buka 🚀 Publish, isi token & centang "ingat di browser ini".'));
     var info = gh.repo();
     if (!info) return Promise.reject(new Error('Unggah foto hanya aktif di website PMIS (GitHub Pages).'));
-    var apiPath = '/repos/' + info.owner + '/' + info.repo + '/contents/foto/segmen-' + seg + '.jpg';
+    var name = 'foto/segmen-' + seg + '.jpg';
+    var apiPath = '/repos/' + info.owner + '/' + info.repo + '/contents/' + name;
     return gh.api(apiPath)
       .then(function (f) { return f.sha; })
       .catch(function (e) {
@@ -867,9 +869,17 @@
           message: 'PMIS: perbarui foto segmen ' + seg + ' (' + new Date().toISOString() + ')',
           content: base64
         };
-        if (sha) body.sha = sha;
+        if (sha) body.sha = sha;             // ada → timpa file yang sama
         return gh.api(apiPath, { method: 'PUT', body: JSON.stringify(body) });
-      });
+      })
+      .then(function () { return info.base + name + '?v=' + Date.now(); });
+  }
+
+  function ghErrorText(e) {
+    if (e.status === 401) return 'token tidak valid (401) — periksa token di 🚀 Publish';
+    if (e.status === 403) return 'akses ditolak (403) — token perlu permission Contents: Read and write';
+    if (e.status === 409 || e.status === 422) return 'file berubah di server, coba unggah sekali lagi';
+    return (e && e.message) ? e.message : String(e);
   }
 
   /* Tombol "Unggah foto" untuk satu kartu segmen. */
@@ -887,16 +897,6 @@
     file.onchange = function () {
       var f = file.files && file.files[0];
       if (!f) return;
-      var gh = window.PMIS_GH;
-      var info = gh && gh.repo();
-      if (!info) {
-        status.textContent = '⚠ Unggah foto hanya aktif di website PMIS (GitHub Pages).';
-        return;
-      }
-      if (!gh.token()) {
-        status.textContent = '⚠ Token belum ada — buka 🚀 Publish, isi token & centang "ingat di browser ini".';
-        return;
-      }
       btn.disabled = true;
       status.textContent = '⏳ Memproses ' + f.name + '…';
       fileToJpeg(f, 1600, 0.85)
@@ -905,13 +905,12 @@
           return blobToB64(blob);
         })
         .then(function (b64) { return saveSegmentPhoto(seg, b64); })
-        .then(function () {
-          /* nama file tetap per segmen, jadi beri versi agar browser tidak memakai foto lama */
-          urlInput.value = info.base + 'foto/segmen-' + seg + '.jpg?v=' + Date.now();
-          status.textContent = '✓ Foto terunggah. Klik 💾 Simpan lalu 🚀 Publish.';
+        .then(function (url) {
+          urlInput.value = url;
+          status.textContent = '✓ Foto terunggah. Klik 💾 Terapkan & Simpan lalu 🚀 Publish.';
         })
         .catch(function (e) {
-          status.textContent = '✗ Gagal: ' + (e && e.message ? e.message : e);
+          status.textContent = '✗ Gagal: ' + ghErrorText(e);
         })
         .then(function () {
           btn.disabled = false;
